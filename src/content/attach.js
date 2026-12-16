@@ -788,11 +788,17 @@ async function shownIn(homes, name, grew = null) {
  * the answer is "not sure" rather than "no" — and the caller says so rather
  * than claiming it landed.
  */
-async function dropOn(zone, file) {
+async function dropOn(zone, file, at = zone) {
   const carrier = new DataTransfer();
   carrier.items.add(file);
+  /*
+   * At what the pointer was over, when it was over the zone: that is where a
+   * real drop lands, and from there it bubbles through every handler above,
+   * the zone's included. See `dropOnto`.
+   */
+  const aim = at && zone.contains(at) ? at : zone;
   for (const type of ['dragenter', 'dragover', 'drop']) {
-    zone.dispatchEvent(
+    aim.dispatchEvent(
       new DragEvent(type, { bubbles: true, cancelable: true, composed: true, dataTransfer: carrier }),
     );
   }
@@ -820,7 +826,7 @@ async function dropOn(zone, file) {
 const DROP_WORDS = /\b(drag|drop|dropzone|attach|upload)\b/i;
 
 /** A region that behaves like a drop target, for a file with no box to go in. */
-function dropZones(root = document) {
+function dropZones(root = document, { nested = false } = {}) {
   /*
    * Not a card in a list of documents to choose between, nor the list. Every
    * one of LinkedIn's is classed `jobs-document-upload-redesign-card…`, and
@@ -855,6 +861,7 @@ function dropZones(root = document) {
    * bubbles upwards, so the deepest match reaches every handler above it as
    * well; the outermost reaches only its own.
    */
+  if (nested) return found;
   return found.filter((el) => !found.some((other) => other !== el && el.contains(other)));
 }
 
@@ -1273,7 +1280,23 @@ export async function dropOnto(target, files) {
     return null;
   };
 
-  const zones = dropZones();
+  /*
+   * Every zone, the ones inside another included.
+   *
+   * `dropZones` keeps the innermost of a nest, which is right for Attach
+   * files, where nothing was aimed at and the deepest zone reaches every
+   * handler above it. It is wrong for a drop that was aimed. A zone whose
+   * words are in their own <div>s — "Click to upload or drag your resume
+   * here" in one, "PDF or Word, up to 5 MB" in the next — matches twice, as
+   * the dashed box and as its first line, and only the line was kept. A chip
+   * let go of over the icon, the second line or the box's padding was then
+   * "there is no upload box where you dropped it", with the box right there.
+   * Measured on a modal shaped like YC's Import experience. So the walk below
+   * stops at the outermost of a nest, and the drop is aimed at the
+   * innermost one that holds the pointer.
+   */
+  const nest = dropZones(document, { nested: true });
+  const zones = nest.filter((el) => !nest.some((other) => other !== el && other.contains(el)));
   const box = target ? near(target) : null;
   /*
    * A drop area, when that is what the pointer was over — one the page has
@@ -1281,7 +1304,10 @@ export async function dropOnto(target, files) {
    * a paragraph of the form, there is nothing to drop on and saying "placed,
    * not sure" about it would be a claim about nothing.
    */
-  const zone = box || !target || target.closest?.(OTHER_FIELD) ? null : zones.find((z) => z.contains(target)) ?? null;
+  const zone =
+    box || !target || target.closest?.(OTHER_FIELD)
+      ? null
+      : nest.filter((z) => z.contains(target)).find((z, _, holding) => !holding.some((o) => o !== z && z.contains(o))) ?? null;
   /*
    * What the box is for, when it says one thing only. A file of another
    * known kind is refused rather than put there: "the letter in the resume
@@ -1343,7 +1369,7 @@ export async function dropOnto(target, files) {
     if (zone) {
       // A zone gives nothing back to read, so the answer is "not sure" and is
       // reported as such rather than claimed. See `dropOn`.
-      const how = await dropOn(zone, file);
+      const how = await dropOn(zone, file, target);
       placed.push({ name: spec.name, where: 'where you dropped it', sure: how === 'sure' });
       continue;
     }

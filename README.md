@@ -196,6 +196,9 @@ the same form with a first line already written — the step, the page's host,
 and what Autofill and Attach last reported there — and puts those report lines
 in the entry's automatic logs. Add what went wrong after it.
 
+With Chrome in full screen there is no toolbar for the popup, so the form
+opens as a tab beside the page instead.
+
 The entry carries JobHelper's own record of those minutes: calls to ResumeM-M
 that failed (route, status, what the server said), errors in the extension's
 code on the page, the red strips the card showed, and which actions ran —

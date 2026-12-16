@@ -585,6 +585,40 @@ const NAME_ELSEWHERE = page(`
   <label for="fn">First name</label><input id="fn" name="first_name">
 `);
 
+/*
+ * A drop zone whose words are in <div>s of their own, in a modal — shaped
+ * like YC's "Import experience": a dashed box with an icon, "Click to upload
+ * or drag your resume here" and "PDF or Word, up to 5 MB" in separate divs,
+ * the drop handled on the box, and no input until a click makes one. Both
+ * the box and its first line read as zones, and only the line was kept: a
+ * chip let go of over the icon, the second line or the padding was "there is
+ * no upload box where you dropped it". `?input` gives the box a hidden input.
+ */
+const WORDS_IN_DIVS = (input) => `<!doctype html><html><head><meta charset="utf-8"><title>Experience</title></head>
+<body><h1>Experience</h1>
+<div role="dialog" aria-modal="true" aria-labelledby="t">
+  <h2 id="t">Import experience</h2><button type="button" aria-label="Close">×</button>
+  <p>How do you want to populate your work history?</p>
+  <label><input type="radio" name="from" checked> Upload a resume</label>
+  <label><input type="radio" name="from"> Upload from LinkedIn</label>
+  <div id="zone" style="border:2px dashed #999;padding:60px">
+    ${input ? '<input id="box" type="file" accept=".pdf,.doc,.docx" style="display:none">' : ''}
+    <div id="icon">↥</div>
+    <div id="first">Click to upload or drag your resume here</div>
+    <div id="second">PDF or Word, up to 5 MB. A single-column resume works best.</div>
+  </div>
+  <p>If you don't have LinkedIn or a resume, you can <a href="#">fill in your experience manually</a>.</p>
+</div>
+<script>
+  window.dropped = [];
+  zone.addEventListener('dragover', (e) => e.preventDefault());
+  zone.addEventListener('drop', (e) => {
+    e.preventDefault();
+    window.dropped.push(...[...e.dataTransfer.files].map((f) => f.name));
+  });
+</script>
+</body></html>`;
+
 const PAGES = {
   '/paste-letter': PASTE_LETTER,
   '/name-elsewhere': NAME_ELSEWHERE,
@@ -643,6 +677,10 @@ async function main() {
     if (url === '/linkedin') {
       const o = new URLSearchParams(req.url.split('?')[1] ?? '');
       res.end(easyApply({ shadow: o.has('shadow'), cover: o.has('cover'), clears: o.has('clears') }));
+      return;
+    }
+    if (url === '/words-in-divs') {
+      res.end(WORDS_IN_DIVS(new URLSearchParams(req.url.split('?')[1] ?? '').has('input')));
       return;
     }
     if (url === '/workday-list') {
@@ -1535,6 +1573,17 @@ async function main() {
       const landed = await p.evaluate(() => [...(document.getElementById('made')?.files ?? [])].map((f) => f.name));
       check('the zone still gets it', landed[0] === 'Morgan-Testwell-Resume.pdf', JSON.stringify(landed));
       check('and it is reported as placed', report.placed.length === 1, JSON.stringify(report.placed));
+    }
+
+    group('A drop zone whose words are in divs of their own, in a modal');
+    for (const at of ['#first', '#second', '#icon', '#zone']) {
+      const { report } = await dropAt('/words-in-divs', at, [filed('Morgan-Testwell-Resume.pdf')]);
+      const dropped = await p.evaluate(() => window.dropped);
+      check(`let go of on ${at}: the box is given the drop`, dropped.join() === 'Morgan-Testwell-Resume.pdf' && report.placed.length === 1, JSON.stringify({ dropped, report }));
+    }
+    for (const at of ['#first', '#second', '#icon', '#zone']) {
+      const { report, inBoxes } = await dropAt('/words-in-divs?input', at, [filed('Morgan-Testwell-Resume.pdf')]);
+      check(`and with an input in it, on ${at}: the file goes in the input`, inBoxes.box?.[0] === 'Morgan-Testwell-Resume.pdf' && report.placed.length === 1, JSON.stringify({ inBoxes, report }));
     }
 
     group('A chip let go of on a box that will not take it');

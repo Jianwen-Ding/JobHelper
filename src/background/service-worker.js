@@ -2388,7 +2388,7 @@ const handlers = {
     const now = Date.now();
     if (now - cardLogOpenedAt < CARD_LOG_EVERY_MS) throw new Error('The error-log form is already opening.');
     cardLogOpenedAt = now;
-    return openErrorLogForm({ draft: cardDraft(payload?.draft) });
+    return openErrorLogForm({ draft: cardDraft(payload?.draft), tab });
   },
   async listBugReports() { return listBugReports(); },
   async syncBugReport({ id }) { return syncBugReport(id, serverFetch); },
@@ -4890,8 +4890,15 @@ const NEVER_CHOSEN = ['minScore'];
  * popup, opened on the error-log form. `openPopup` needs a focused browser
  * window and a recent Chrome; where it cannot, the same page opens in a small
  * window of its own, already on the form.
+ *
+ * Except over a window in full screen. There is no toolbar to open the popup
+ * from ("Browser window has no toolbar"), and the small window opened instead
+ * goes where macOS puts a new window from a full-screen one: another Space,
+ * out of sight. Pressing "Log an error" on the card then did nothing that
+ * anybody could see. So there it is a tab, beside the page it was opened
+ * from, in the same window.
  */
-async function openErrorLogForm({ draft = '' } = {}) {
+async function openErrorLogForm({ draft = '', tab = null } = {}) {
   const at = Date.now();
   // A draft only for this opening: one left from an earlier press is not this one's.
   await chrome.storage.session.set({ [OPEN_FORM_KEY]: at }).catch(() => undefined);
@@ -4899,19 +4906,27 @@ async function openErrorLogForm({ draft = '' } = {}) {
     ? chrome.storage.session.set({ [OPEN_FORM_DRAFT_KEY]: { text: draft, at } })
     : chrome.storage.session.remove(OPEN_FORM_DRAFT_KEY)
   ).catch(() => undefined);
+  const windowId = typeof tab?.windowId === 'number' ? tab.windowId : undefined;
   try {
-    await chrome.action.openPopup();
+    await chrome.action.openPopup(windowId === undefined ? undefined : { windowId });
     return { opened: 'popup' };
   } catch {
-    await chrome.windows.create({ url: chrome.runtime.getURL('src/popup/popup.html#log-error'), type: 'popup', width: 380, height: 680 });
+    const url = chrome.runtime.getURL('src/popup/popup.html#log-error');
+    const win = await (windowId === undefined ? chrome.windows.getLastFocused() : chrome.windows.get(windowId)).catch(() => null);
+    if (win?.state === 'fullscreen') {
+      const beside = tab && tab.windowId === win.id && typeof tab.index === 'number' ? { index: tab.index + 1, openerTabId: tab.id } : {};
+      await chrome.tabs.create({ windowId: win.id, url, active: true, ...beside });
+      return { opened: 'tab' };
+    }
+    await chrome.windows.create({ url, type: 'popup', width: 380, height: 680 });
     return { opened: 'window' };
   }
 }
 /** The card's "Log an error": when it last opened the form, and how often it may. See `openErrorLogFromCard`. */
 let cardLogOpenedAt = 0;
 const CARD_LOG_EVERY_MS = 2000;
-chrome.commands?.onCommand.addListener((command) => {
-  if (command === 'log-error') openErrorLogForm().catch((err) => noteEvent('worker-error', 'error', `The error-log form would not open: ${err?.message ?? err}`));
+chrome.commands?.onCommand.addListener((command, tab) => {
+  if (command === 'log-error') openErrorLogForm({ tab }).catch((err) => noteEvent('worker-error', 'error', `The error-log form would not open: ${err?.message ?? err}`));
 });
 
 chrome.runtime.onInstalled.addListener(async () => {

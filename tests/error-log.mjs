@@ -483,6 +483,37 @@ async function main() {
       await driver.evaluate(() => chrome.storage.session.set({ 'jh-open-error-log-draft': { text: 'From the card — left over', at: Date.now() } }));
       const plain = await ask(driver, 'openErrorLog');
       check('opened any other way, no draft is left for it', plain?.ok === true && (await draftNow()) === undefined, JSON.stringify(plain));
+
+      /*
+       * Over a window in full screen there is no toolbar for the popup, and a
+       * window of its own goes to another Space on macOS, out of sight: the
+       * button did nothing anybody could see. There it is a tab beside the page.
+       */
+      await sleep(2100);
+      const pageWindow = await worker.evaluate(async (pageUrl) => {
+        const [tab] = await chrome.tabs.query({ url: pageUrl });
+        await chrome.windows.update(tab.windowId, { state: 'fullscreen' });
+        return { windowId: tab.windowId, index: tab.index };
+      }, `${store.base}/apply`);
+      await sleep(500);
+      const pagesBefore = context.pages().length;
+      const full = await fromContent('top', 'openErrorLogFromCard', { draft: 'From the card in full screen' });
+      check('in full screen, it opens the form in a tab', full.ok === true && full.data?.opened === 'tab', JSON.stringify(full));
+      const fullForm = await waitFor(async () => context.pages().find((p, i) => i >= pagesBefore && /popup\.html#log-error$/.test(p.url())));
+      const placed = await worker.evaluate(async (url) => {
+        const tab = (await chrome.tabs.query({})).find((t) => t.url === url);
+        return tab ? { windowId: tab.windowId, index: tab.index, active: tab.active } : null;
+      }, fullForm?.url() ?? '');
+      check(
+        'in the same window, beside the page, in front',
+        placed?.windowId === pageWindow.windowId && placed?.index === pageWindow.index + 1 && placed?.active === true,
+        JSON.stringify({ placed, pageWindow }),
+      );
+      if (fullForm) {
+        await waitFor(() => fullForm.evaluate(() => document.getElementById('errorDescription').value !== ''));
+        check('with the card’s draft in it', (await fullForm.inputValue('#errorDescription')).startsWith('From the card in full screen'));
+        await fullForm.close();
+      }
       await tabPage.close();
     }
   } finally {
